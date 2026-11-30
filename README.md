@@ -4,8 +4,8 @@ Workspace for PCA (Port City Apparel) v2. It holds two repos that run side by si
 
 | Repo | Stack | Local URL |
 | --- | --- | --- |
-| [`pca-backend-v2`](pca-backend-v2/README.md) | NestJS API + Postgres (Prisma) | http://localhost:3001/api/v2 (Swagger at `/docs`) |
-| [`pca-frontend-v2`](pca-frontend-v2/README.md) | Next.js | http://localhost:3000 |
+| [`pca-backend-v2`](pca-backend-v2/README.md) | NestJS API + Postgres (Prisma) | http://localhost:3002/api/v2 (Swagger at `/docs`) |
+| [`pca-frontend-v2`](pca-frontend-v2/README.md) | Next.js | http://localhost:3001 |
 
 ## Prerequisites
 
@@ -35,7 +35,7 @@ This starts Postgres, applies any new migrations, and runs both apps with prefix
 
 | Command | What it does |
 | --- | --- |
-| `./dev.sh` | Backend on `:3001` (+ Postgres in Docker), frontend on `:3000` |
+| `./dev.sh` | Backend on `:3002` (+ Postgres in Docker), frontend on `:3001` |
 | `./dev.sh --fixtures` | Same, but every frontend module reads in-memory fixture data |
 | `./dev.sh --setup-db` | (Re)create the local database first — **drops the local `pca_backend` database** |
 | `./dev.sh --backend` | Backend only |

@@ -5,7 +5,7 @@ The frontend only gets a contract sync (task 7).
 Verification commands: `npm test`, `npm run test:database` (Docker + psql),
 `npm run test:e2e`, `npm run typecheck`, `npm run lint`.
 
-- [ ] 1. `ArtworkChangeRegistry` in the artwork module
+- [x] 1. `ArtworkChangeRegistry` in the artwork module
   - Create `src/artwork/artwork-change.registry.ts` with `ArtworkReopenedContext`,
     `ArtworkChangeListener` and `ArtworkChangeRegistry` (`register` throws on a duplicate
     name; `reopened(tx, org, change)` runs listeners one after another on the given tx)
@@ -16,8 +16,8 @@ Verification commands: `npm test`, `npm run test:database` (Docker + psql),
     in a listener propagates
   - _Requirements: 1.6, design D1_
 
-- [ ] 2. Call the registry from the two reopen paths
-  - [ ] 2.1 `setThreads`: in `src/artwork/artwork-commands.service.ts`, call
+- [x] 2. Call the registry from the two reopen paths
+  - [x] 2.1 `setThreads`: in `src/artwork/artwork-commands.service.ts`, call
     `changes.reopened(...)` right after `store.threadsChanged` with
     `why: 'thread colours changed'`, the artwork number and name from `before`, the actor
     membership and the correlation id. The unchanged-threads `return null` stays above it
@@ -25,12 +25,12 @@ Verification commands: `npm test`, `npm run test:database` (Docker + psql),
       listener): a changed save calls the listener once; an unchanged save doesn't call
       it; a replay with the same requestId doesn't call it again
     - _Requirements: 1.1, 1.3, 1.4, CC idempotency_
-  - [ ] 2.2 `replaceFile`: the same call right after `store.replaceFile`, with
+  - [x] 2.2 `replaceFile`: the same call right after `store.replaceFile`, with
     `why: 'file replaced'`
     - Test: replacing the file calls the listener once; a replay doesn't call it again
     - _Requirements: 1.2, 1.3_
 
-- [ ] 3. Quote store queries
+- [x] 3. Quote store queries
   - Add `QuoteStore.lockSentUsingArtwork(tx, org, artworkId)` → `{ id, quoteNumber }[]`,
     live Approval Sent quotes with a line using the artwork, `ORDER BY q.id FOR UPDATE OF q`
   - Add `QuoteStore.unapprovedArtworkCount(tx, org, quoteId)` → distinct line artworks
@@ -42,22 +42,26 @@ Verification commands: `npm test`, `npm run test:database` (Docker + psql),
     counts an artwork used on two lines once
   - _Requirements: 1.1, 1.5, 3.1, CC tenant isolation, CC performance_
 
-- [ ] 4. `QuoteApprovalLinks.revoke` without a member (System)
+- [x] 4. `QuoteApprovalLinks.revoke` without a member (System)
   - Make `actorMembershipId` nullable in `src/quotes/quote-approval-links.ts`; when null,
     write `link_revoked` with `history.writeWithoutActor`
   - Unit test (or the existing quotes e2e History assertions): the member path is
     unchanged; the null path writes a System `link_revoked` entry
   - _Requirements: 4.2, 4.3_
 
-- [ ] 5. Quotes listener: reset sent quotes
+- [x] 5. Quotes listener: reset sent quotes
   - Create `src/quotes/quote-artwork-reset.ts` (`QuoteArtworkReset.resetSentQuotes`):
     for each quote from `lockSentUsingArtwork`, call `setState(draft)`, then
     `links.revoke` (`why: artwork #n name <why>`, status Draft), then the History entry
     `updated` with "Back to Draft: artwork #n name <why>" and the change
     `Status: Approval Sent → Draft`
   - Add it to `QuotesModule` providers; register `{ name: 'sent quotes' }` on
-    `ArtworkChangeRegistry` in the `QuotesCommandsService` constructor, beside
-    `artworkUsage.registerUsage`
+    `ArtworkChangeRegistry` in `QuoteArtworkReset.onModuleInit` (done there rather than
+    in `QuotesCommandsService`, so the six DB specs that build that service by hand
+    don't change)
+  - Tests live in `test/database/quotes.integration.spec.ts` (real Postgres), not
+    `test/quotes.e2e-spec.ts`, which mocks the services; the artwork → registry half is
+    in `test/database/artwork.integration.spec.ts`
   - E2E in `test/quotes.e2e-spec.ts` (the PRP-347 repro):
     1. Approve DST → send → change threads → quote Draft, version bumped, History has
        "Back to Draft…" and `link_revoked`; public GET → 410 `APPROVAL_REVOKED`; public
@@ -70,7 +74,7 @@ Verification commands: `npm test`, `npm run test:database` (Docker + psql),
     7. Resend after re-approving the artwork → a new working link (PRP-212 unaffected)
   - _Requirements: 1.1–1.7, 2.1–2.4, 4.1, 4.2, 4.4, 5.2_
 
-- [ ] 6. Customer approval artwork gate (public route, **validation zone: sign-off needed**)
+- [x] 6. Customer approval artwork gate (public route, **validation zone: sign-off needed**)
   - In `src/quotes/public-quote-approvals.service.ts` `decide`: after the open check, and
     only for an approve, if `unapprovedArtworkCount > 0` then revoke as System,
     `setState(draft)`, write History "Customer approval refused: artwork not approved;
@@ -85,7 +89,7 @@ Verification commands: `npm test`, `npm run test:database` (Docker + psql),
     setup still succeeds (Rejected)
   - _Requirements: 3.1–3.4, 4.3, design D3_
 
-- [ ] 7. API contract text and version
+- [ ] 7. API contract text and version (backend done; frontend sync waits for the backend release artifact)
   - Update the route descriptions: `PUT /artwork/{id}/threads` and replace file
     (`artwork.controller.ts`), and public approve (`public-quote-approvals.controller.ts`)
     for the PRP-347 behaviour
@@ -98,7 +102,7 @@ Verification commands: `npm test`, `npm run test:database` (Docker + psql),
     (`features/quote-approval/actions.test.ts` already covers 410 on approve)
   - _Requirements: 2.2, 5.1_
 
-- [ ] 8. Full verification gate
+- [x] 8. Full verification gate
   - Backend: `npm test && npm run typecheck && npm run lint && npm run test:database && npm run test:e2e`
   - Add a read-only report query to the PR description that finds existing Approval Sent
     quotes with non-approved artwork (no backfill, per design Rollout)

@@ -2,7 +2,7 @@
 # Run pca-backend-v2 and pca-frontend-v2 together for local development,
 # with local sign-in (both READMEs, "Run locally").
 #
-#   ./dev.sh                 backend on :3000 (+ Postgres in Docker), frontend on :3001
+#   ./dev.sh                 backend on :3002 (+ Postgres in Docker), frontend on :3001
 #   ./dev.sh --fixtures      same, but every frontend module reads the in-memory fixtures
 #   ./dev.sh --setup-db      (re)create the local database first (DROPS local pca_backend)
 #   ./dev.sh --backend       backend only
@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND_DIR="$ROOT/pca-backend-v2"
 FRONTEND_DIR="$ROOT/pca-frontend-v2"
-BACKEND_PORT="${BACKEND_PORT:-3000}"
+BACKEND_PORT="${BACKEND_PORT:-3002}"
 FRONTEND_PORT="${FRONTEND_PORT:-3001}"
 BACKEND_ORIGIN="http://localhost:$BACKEND_PORT"
 FRONTEND_ORIGIN="http://localhost:$FRONTEND_PORT"
@@ -51,6 +51,29 @@ prefix() { awk -v p="$1" '{ print p " " $0; fflush() }'; }
 
 port_free() { ! lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 
+# Stop whatever listens on a port (usually a leftover run of this script),
+# plus its parent watchers from this workspace (nest --watch, next dev) so
+# they can't respawn it. TERM first, KILL after 5s.
+free_port() {
+  local port="$1" pids pid ppid all=()
+  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  [ -n "$pids" ] || return 0
+  for pid in $pids; do
+    all+=("$pid")
+    ppid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+    while [ -n "$ppid" ] && [ "$ppid" -gt 1 ] && ps -o command= -p "$ppid" 2>/dev/null | grep -qF "$ROOT"; do
+      all+=("$ppid")
+      ppid="$(ps -o ppid= -p "$ppid" 2>/dev/null | tr -d ' ')"
+    done
+  done
+  info "Port $port is in use; stopping PID(s) ${all[*]}"
+  kill "${all[@]}" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do port_free "$port" && return 0; sleep 0.5; done
+  kill -9 "${all[@]}" 2>/dev/null || true
+  sleep 0.5
+  port_free "$port"
+}
+
 # Value of KEY in an env file (last one wins, quotes stripped), or empty.
 env_value() { grep -E "^$2=" "$1" 2>/dev/null | tail -1 | cut -d= -f2- | sed -E 's/^"(.*)"$/\1/' || true; }
 
@@ -70,7 +93,7 @@ if [ "$RUN_BACKEND" = 1 ]; then
     || fail "pca-backend-v2/.env has no LOCAL_AUTH_KEY. Run in pca-backend-v2: echo \"LOCAL_AUTH_KEY=\$(openssl rand -base64 32)\" >> .env"
   [ -d "$BACKEND_DIR/node_modules" ] || { info "Installing backend dependencies"; (cd "$BACKEND_DIR" && npm ci); }
   docker info >/dev/null 2>&1 || fail "Docker isn't running. Start Docker Desktop."
-  port_free "$BACKEND_PORT" || fail "Port $BACKEND_PORT is in use (set BACKEND_PORT=...)."
+  free_port "$BACKEND_PORT" || fail "Couldn't free port $BACKEND_PORT (set BACKEND_PORT=...)."
 fi
 
 if [ "$RUN_FRONTEND" = 1 ]; then
@@ -80,7 +103,7 @@ if [ "$RUN_FRONTEND" = 1 ]; then
     info "Creating pca-frontend-v2/.env.local from .env.example"
     cp "$FRONTEND_DIR/.env.example" "$FRONTEND_DIR/.env.local"
   fi
-  port_free "$FRONTEND_PORT" || fail "Port $FRONTEND_PORT is in use (set FRONTEND_PORT=...)."
+  free_port "$FRONTEND_PORT" || fail "Couldn't free port $FRONTEND_PORT (set FRONTEND_PORT=...)."
 fi
 
 # --- backend database -------------------------------------------------------
