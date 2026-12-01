@@ -11,6 +11,19 @@
 #   ./pr --no-ai         don't use Claude; build the description from the commits
 #   ./pr --base main     target another branch (default: staging)
 #
+#   ./pr --check <PR link>            check the open review comments on a PR
+#   ./pr --check <PR link> --dry-run  only judge the comments and draft replies; change nothing
+#   ./pr --check <PR link> --yes      don't ask before committing, pushing and posting
+#   ./pr --check <PR link> --full     also run the slow suites (backend: database + e2e;
+#                                     frontend: build + unused code)
+#
+# --check: Claude reads each review comment that still needs an answer and decides
+# if it's valid. Valid ones get a code change and a test; ones that are wrong or
+# would cause a regression get a plain, detailed reply saying why. The repo's
+# lint, build/typecheck and unit tests then run; failures caused by the change go
+# back to Claude to fix (twice at most). You see every verdict, reply and the diff,
+# and nothing is committed, pushed or posted until you answer yes.
+#
 # The branch is pushed first (git push -u origin HEAD). The title and description
 # are written by the `claude` CLI from the commits and diff against staging,
 # in the repos' usual style ("type(PRP-123): summary", then ## What / ## Why).
@@ -32,6 +45,15 @@ USE_AI=1
 MAX_DIFF_BYTES=120000
 
 usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
+
+# --check is its own mode: hand everything to the helper.
+for arg in "$@"; do
+  if [ "$arg" = "--check" ] || [ "$arg" = "-c" ]; then
+    args=()
+    for a in "$@"; do [ "$a" = "--check" ] || [ "$a" = "-c" ] || args+=("$a"); done
+    exec python3 "$ROOT/scripts/pr_check.py" ${args[@]+"${args[@]}"}
+  fi
+done
 
 while [ $# -gt 0 ]; do
   case "$1" in

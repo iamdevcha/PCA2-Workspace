@@ -110,8 +110,14 @@ fi
 
 if [ "$RUN_BACKEND" = 1 ]; then
   cd "$BACKEND_DIR"
-  info "Starting Postgres and Mailpit (Docker)"
-  docker compose up -d --wait postgres mailpit
+  # Mailpit is only in docker-compose.yml on branches that include PRP-348.
+  if docker compose config --services 2>/dev/null | grep -qx mailpit; then
+    info "Starting Postgres and Mailpit (Docker)"
+    docker compose up -d --wait postgres mailpit
+  else
+    info "Starting Postgres (Docker); this branch has no Mailpit service, so local email won't be caught"
+    docker compose up -d --wait postgres
+  fi
 
   if [ "$SETUP_DB" = 1 ]; then
     info "Recreating the local pca_backend database"

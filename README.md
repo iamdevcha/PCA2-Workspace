@@ -100,3 +100,34 @@ Notes:
 - Uncommitted changes aren't included; `./pr` lists them as a warning.
 - If a PR is already open for the branch, `./pr` just pushes and prints its link.
 - Needs `gh` signed in (`gh auth login`). Without the `claude` CLI it falls back to `--no-ai`.
+
+## Checking review comments
+
+`./pr --check <PR link>` goes through the review comments on a PR that still need an answer and, for each one, has Claude decide whether it's valid:
+
+- **Valid**: Claude makes the change (smallest fix that satisfies the comment, plus a test that would fail without it) and drafts a reply saying what changed.
+- **Not valid**: the premise is wrong, it's already handled, or the change would cause a regression. Nothing changes; the reply explains why in plain words, with a concrete example of what would break.
+- **Partly valid**, **already addressed** or **needs discussion** are handled the same way: change what's right, and explain or ask about the rest.
+
+After the changes, the script runs the repo's checks itself: lint, format and build and unit tests for the backend (plus any database test that was added or changed); lint, typecheck and unit tests for the frontend. A check that fails because of the change goes back to Claude to fix (twice at most). A check that also fails without the change is reported but doesn't block.
+
+You then see every verdict, the reply, the diff and the commit message, and choose **yes** (commit, push, post the replies), **edit** (change the replies in `$EDITOR` first) or **no** (keep the changes locally, post nothing). Replies to fixed comments end with the commit link and the checks that passed.
+
+```bash
+./pr --check https://github.com/Entvas/pca-backend-v2/pull/210
+```
+
+| Command | What it does |
+| --- | --- |
+| `./pr --check <link>` (`-c`) | Check the comments, make the valid changes, test, then ask before committing and posting |
+| `./pr --check <link> --dry-run` (`-n`) | Only judge the comments and draft replies; no files change, nothing is posted |
+| `./pr --check <link> --yes` (`-y`) | Don't ask; commit, push and post when the checks pass |
+| `./pr --check <link> --full` | Also run the slow suites: backend database + e2e tests (needs Docker), frontend build + unused-code check |
+
+Notes:
+
+- Which comments count: unresolved inline threads where you didn't reply last, review summaries, and PR comments from people (bot comments such as deploy previews are skipped). Replies carry a hidden marker, so the same comment isn't answered twice.
+- The repo must have no uncommitted changes. If you're not on the PR's branch, it's checked out (`gh pr checkout`) and fast-forwarded to the remote.
+- Nothing leaves your machine if a check still fails: the changes stay in the repo for you to look at.
+- Draft replies are saved in `.pr-check/<repo>-<number>-replies.md`, and the full Claude and check output in `.pr-check/<repo>-<number>.log`.
+- Claude can only read the code, edit files in that repo and run its lint/test/build commands. It can't commit, push, switch branches, run migrations or call GitHub; the script does the commit, push and posting after you say yes.
