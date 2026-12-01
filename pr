@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# Open a pull request from the current branch into staging, in pca-backend-v2
+# and pca-frontend-v2 (whichever has commits that staging doesn't).
+#
+#   ./pr                 both repos
+#   ./pr backend         pca-backend-v2 only   (also: be, b)
+#   ./pr frontend        pca-frontend-v2 only  (also: fe, f)
+#   ./pr --dry-run       print the title and description; don't push or open anything
+#   ./pr --edit          review the title and description in $EDITOR before opening
+#   ./pr --draft         open as a draft
+#   ./pr --no-ai         don't use Claude; build the description from the commits
+#   ./pr --base main     target another branch (default: staging)
+#
+# The branch is pushed first (git push -u origin HEAD). The title and description
+# are written by the `claude` CLI from the commits and diff against staging,
+# in the repos' usual style ("type(PRP-123): summary", then ## What / ## Why).
+# Without `claude` (or with --no-ai) they come from the commit messages.
+# If a PR is already open for the branch, its link is printed and nothing changes.
+# When both repos get a PR, each description links to the other.
+#
+# Needs `gh` signed in (gh auth login). Exits non-zero if either repo failed.
+
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPOS=(pca-backend-v2 pca-frontend-v2)
+BASE=staging
+DRY_RUN=0
+EDIT=0
+DRAFT=0
+USE_AI=1
+MAX_DIFF_BYTES=120000
+
+usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    backend|be|b)   REPOS=(pca-backend-v2) ;;
+    frontend|fe|f)  REPOS=(pca-frontend-v2) ;;
+    --dry-run|-n)   DRY_RUN=1 ;;
+    --edit|-e)      EDIT=1 ;;
+    --draft|-d)     DRAFT=1 ;;
+    --no-ai)        USE_AI=0 ;;
+    --base)         shift; BASE="${1:?--base needs a branch}" ;;
+    -h|--help)      usage; exit 0 ;;
+    *) echo "Unknown option: $1 (try --help)" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+yellow=$'\033[33m'; red=$'\033[31m'; green=$'\033[32m'; dim=$'\033[2m'; reset=$'\033[0m'
+info() { echo "${yellow}[pr]${reset} $*"; }
+warn() { echo "${red}[pr]${reset} $*" >&2; }
+
+command -v gh >/dev/null || { warn "gh isn't installed (brew install gh)."; exit 1; }
+[ "$DRY_RUN" = 1 ] || gh auth status >/dev/null 2>&1 || { warn "gh isn't signed in. Run: gh auth login"; exit 1; }
+if [ "$USE_AI" = 1 ] && ! command -v claude >/dev/null; then
+  info "claude CLI not found; building descriptions from the commits."
+  USE_AI=0
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# Title + body from the commits only. Writes $TMP/<repo>.md (first line = title).
+fallback_text() {
+  local dir="$1" ticket="$2" out="$3" range="origin/$BASE..HEAD" count subject
+  count="$(git -C "$dir" rev-list --count --no-merges "$range")"
+  subject="$(git -C "$dir" log --no-merges --reverse --format=%s "$range" | head -1)"
+  if [ "$count" -gt 1 ] && [ -n "$ticket" ] && [[ "$subject" != *"$ticket"* ]]; then
+    subject="$ticket: $subject"
+  fi
+  {
+    echo "$subject"
+    echo
+    echo "## What"
+    echo
+    git -C "$dir" log --no-merges --reverse --format='- %s' "$range"
+    echo
+    echo "## Files"
+    echo
+    echo '```'
+    git -C "$dir" diff --stat "origin/$BASE...HEAD" | tail -40
+    echo '```'
+  } > "$out"
+}
+
+# Title + body written by Claude from the log and diff. Same output format.
+ai_text() {
+  local dir="$1" repo="$2" branch="$3" ticket="$4" out="$5" ctx="$TMP/$repo.ctx"
+  {
+    echo "Repository: $repo"
+    echo "Branch: $branch  →  base: $BASE"
+    [ -n "$ticket" ] && echo "Ticket: $ticket"
+    echo
+    echo "=== Commits (oldest first) ==="
+    git -C "$dir" log --no-merges --reverse --format='--- %h %s%n%b' "origin/$BASE..HEAD"
+    echo
+    echo "=== Diff stat ==="
+    git -C "$dir" diff --stat "origin/$BASE...HEAD"
+    echo
+    echo "=== Diff ==="
+    git -C "$dir" diff "origin/$BASE...HEAD" -- . ':(exclude)package-lock.json' ':(exclude)*.snap' \
+      | head -c "$MAX_DIFF_BYTES"
+  } > "$ctx"
+
+  local prompt
+  prompt="Write a GitHub pull request title and description for the change on stdin.
+
+Output format, nothing else (no preamble, no code fence around the whole thing):
+line 1: the title
+line 2: blank
+line 3 onward: the description in GitHub Markdown
+
+Title: conventional-commit style, under 72 characters, e.g. \"feat(${ticket:-PRP-123}): artwork approval gate on quotes\" or \"fix(api): ...\". Use the ticket id as the scope when there is one.
+
+Description, in this team's style:
+## What
+Bullets of what changed, grouped by area; name the real files, modules, endpoints, migrations or UI screens. Use **bold** for the area name.
+## Why
+The problem or goal, in a short paragraph. Only state what the commits and diff support; don't invent context.
+## How to test
+Short numbered steps a reviewer can follow.
+Add a ## Notes section only if there is something a reviewer must know (migrations, env vars, breaking API or contract changes, follow-ups).
+
+Plain, direct sentences. No emojis, no filler, no \"This PR\"."
+
+  if claude -p "$prompt" --tools "" --no-session-persistence --output-format text < "$ctx" > "$out" 2>"$TMP/$repo.err" \
+     && [ -s "$out" ]; then
+    # Drop a stray wrapping code fence and leading blank lines.
+    sed -i '' -e '/./,$!d' "$out"
+    sed -i '' -e '1{/^```/d;}' -e '${/^```$/d;}' -e '/./,$!d' "$out"
+    return 0
+  fi
+  warn "Claude couldn't write the description ($(head -c 200 "$TMP/$repo.err")); using the commits."
+  return 1
+}
+
+status=0
+created_repos=()
+created_urls=()
+
+for repo in "${REPOS[@]}"; do
+  echo "${yellow}── $repo${reset}"
+  dir="$ROOT/$repo"
+  [ -d "$dir/.git" ] || { warn "Missing $dir"; status=1; continue; }
+
+  branch="$(git -C "$dir" rev-parse --abbrev-ref HEAD)"
+  if [ "$branch" = "$BASE" ] || [ "$branch" = "main" ] || [ "$branch" = "HEAD" ]; then
+    info "On $branch; nothing to open. Switch to a feature branch first (./g checkout -b PRP-123)."
+    continue
+  fi
+
+  git -C "$dir" fetch --quiet origin "$BASE" || { warn "Couldn't fetch origin/$BASE"; status=1; continue; }
+
+  # Skip when there's nothing to review: no commits of its own (merges don't
+  # count), or the commits change nothing compared with the base.
+  ahead="$(git -C "$dir" rev-list --count --no-merges "origin/$BASE..HEAD")"
+  if [ "$ahead" = 0 ]; then
+    info "$branch has no commits that $BASE doesn't have; skipping (no PR)."
+    continue
+  fi
+  if git -C "$dir" diff --quiet "origin/$BASE...HEAD"; then
+    info "$branch's commits change nothing compared with $BASE; skipping (no PR)."
+    continue
+  fi
+  if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
+    info "Uncommitted changes in $repo won't be in the PR:"
+    git -C "$dir" status --short --untracked-files=no | sed "s/^/   /"
+  fi
+
+  existing="$(cd "$dir" && gh pr list --head "$branch" --base "$BASE" --state open --json url --jq '.[0].url' 2>/dev/null)"
+  if [ -n "$existing" ]; then
+    info "Already open: $existing"
+    if [ "$DRY_RUN" = 0 ]; then
+      git -C "$dir" push --quiet -u origin HEAD || { warn "Push failed"; status=1; }
+    fi
+    continue
+  fi
+
+  ticket="$(echo "$branch" | grep -oiE 'prp-[0-9]+' | head -1 | tr '[:lower:]' '[:upper:]')"
+  text="$TMP/$repo.md"
+  info "$ahead commit(s) on $branch → $BASE; writing the description"
+  if [ "$USE_AI" = 0 ] || ! ai_text "$dir" "$repo" "$branch" "$ticket" "$text"; then
+    fallback_text "$dir" "$ticket" "$text"
+  fi
+
+  if [ "$EDIT" = 1 ]; then
+    { echo; echo "<!-- First line is the title. Save and close to continue; empty the file to cancel. -->"; } >> "$text"
+    "${EDITOR:-vi}" "$text" < /dev/tty > /dev/tty
+    sed -i '' -e '/^<!-- First line is the title\./d' "$text"
+    [ -n "$(tr -d '[:space:]' < "$text")" ] || { info "Cancelled."; continue; }
+  fi
+
+  title="$(head -1 "$text")"
+  tail -n +2 "$text" | sed -e '/./,$!d' > "$text.body"
+
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "${green}Title:${reset} $title"
+    echo "${dim}────────────────────────────────────────${reset}"
+    cat "$text.body"
+    echo "${dim}────────────────────────────────────────${reset}"
+    continue
+  fi
+
+  info "Pushing $branch"
+  git -C "$dir" push --quiet -u origin HEAD || { warn "Push failed"; status=1; continue; }
+
+  args=(--base "$BASE" --head "$branch" --title "$title" --body-file "$text.body")
+  [ "$DRAFT" = 1 ] && args+=(--draft)
+  if url="$(cd "$dir" && gh pr create "${args[@]}")"; then
+    echo "${green}Opened:${reset} $url"
+    created_repos+=("$repo")
+    created_urls+=("$url")
+    cp "$text.body" "$TMP/$repo.final"
+  else
+    warn "gh pr create failed in $repo"
+    status=1
+  fi
+done
+
+# Both repos got a PR: link each to the other.
+if [ "${#created_urls[@]}" = 2 ]; then
+  for i in 0 1; do
+    other=$((1 - i))
+    label="Backend"; [ "${created_repos[$other]}" = "pca-frontend-v2" ] && label="Frontend"
+    body="$TMP/${created_repos[$i]}.final"
+    { cat "$body"; echo; echo "---"; echo "$label: ${created_urls[$other]}"; } > "$body.linked"
+    (cd "$ROOT/${created_repos[$i]}" && gh pr edit "${created_urls[$i]}" --body-file "$body.linked" >/dev/null) \
+      || warn "Couldn't add the cross-link to ${created_urls[$i]}"
+  done
+  info "Linked the two PRs to each other."
+fi
+
+exit $status

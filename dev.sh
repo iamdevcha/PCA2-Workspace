@@ -2,7 +2,7 @@
 # Run pca-backend-v2 and pca-frontend-v2 together for local development,
 # with local sign-in (both READMEs, "Run locally").
 #
-#   ./dev.sh                 backend on :3002 (+ Postgres in Docker), frontend on :3001
+#   ./dev.sh                 backend on :3002 (+ Postgres and Mailpit in Docker), frontend on :3001
 #   ./dev.sh --fixtures      same, but every frontend module reads the in-memory fixtures
 #   ./dev.sh --setup-db      (re)create the local database first (DROPS local pca_backend)
 #   ./dev.sh --backend       backend only
@@ -13,7 +13,7 @@
 # Use Chrome or Firefox: Safari drops the session cookies on http://localhost.
 #
 # Ports can be changed with BACKEND_PORT / FRONTEND_PORT. Ctrl+C stops everything
-# (Postgres keeps running; stop it with `docker compose down` in pca-backend-v2).
+# (Postgres and Mailpit keep running; stop them with `docker compose down` in pca-backend-v2).
 
 set -euo pipefail
 
@@ -110,8 +110,8 @@ fi
 
 if [ "$RUN_BACKEND" = 1 ]; then
   cd "$BACKEND_DIR"
-  info "Starting Postgres (Docker)"
-  docker compose up -d --wait postgres
+  info "Starting Postgres and Mailpit (Docker)"
+  docker compose up -d --wait postgres mailpit
 
   if [ "$SETUP_DB" = 1 ]; then
     info "Recreating the local pca_backend database"

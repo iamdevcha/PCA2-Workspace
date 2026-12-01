@@ -51,6 +51,7 @@ BACKEND_PORT=4001 FRONTEND_PORT=4000 ./dev.sh
 ### Notes
 
 - Postgres keeps running after `Ctrl+C`. Stop it with `docker compose down` in `pca-backend-v2`.
+- Email goes to [Mailpit](https://mailpit.axllent.org) locally, not SES: open http://localhost:8025 to see every message the backend sends. It needs `EMAIL_SMTP_URL=smtp://localhost:1025` and `EMAIL_RECIPIENTS_UNRESTRICTED=true` in `pca-backend-v2/.env` (both are in `.env.example`). `dev.sh` starts Mailpit alongside Postgres.
 - Sign-in doesn't work against the local backend (it needs https origins and real Cognito). With `api` data sources in `pca-frontend-v2/.env.local`, the frontend talks to whatever `AUTH_BACKEND_ORIGIN` points to. Use `--fixtures` to run the frontend on local fixture data instead.
 
 ## Git in both repos
@@ -65,3 +66,37 @@ BACKEND_PORT=4001 FRONTEND_PORT=4000 ./dev.sh
 ```
 
 It exits non-zero if the command fails in either repo.
+
+## Opening pull requests
+
+`./pr` opens a PR from the current branch into `staging` in each repo that has commits `staging` doesn't. It pushes the branch, then writes the title and description with the `claude` CLI from the commits and diff (`type(PRP-123): summary`, then What / Why / How to test). When both repos get a PR, each one links to the other.
+
+| Command | What it does |
+| --- | --- |
+| `./pr` | Push the branch and open a PR into `staging` in both repos |
+| `./pr --dry-run` (`-n`) | Preview the title and description; nothing is pushed or opened |
+| `./pr --edit` (`-e`) | Review and edit the title and description in `$EDITOR` before opening (empty the file to cancel) |
+| `./pr backend` (`be`, `b`) | `pca-backend-v2` only |
+| `./pr frontend` (`fe`, `f`) | `pca-frontend-v2` only |
+| `./pr --draft` (`-d`) | Open as a draft PR |
+| `./pr --no-ai` | Build the description from the commit messages, without Claude |
+| `./pr --base main` | Target another branch instead of `staging` |
+| `./pr --help` | Show usage |
+
+Options combine, e.g. `./pr backend --draft --edit`.
+
+Typical flow:
+
+```bash
+./g checkout -b PRP-123   # branch from latest staging in both repos
+# ...commit your work...
+./pr --dry-run            # check the generated title and description
+./pr                      # open the PR(s)
+```
+
+Notes:
+
+- A repo gets no PR when you're on `staging`/`main`, the branch has no commits of its own (merge commits don't count), or its commits change nothing compared with `staging`. So if only the backend has commits, only a backend PR is opened.
+- Uncommitted changes aren't included; `./pr` lists them as a warning.
+- If a PR is already open for the branch, `./pr` just pushes and prints its link.
+- Needs `gh` signed in (`gh auth login`). Without the `claude` CLI it falls back to `--no-ai`.
