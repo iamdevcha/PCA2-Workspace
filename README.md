@@ -58,7 +58,7 @@ BACKEND_PORT=4001 FRONTEND_PORT=4000 ./dev.sh
 `./g` runs the same git command in `pca-backend-v2` and `pca-frontend-v2`:
 
 ```bash
-./g checkout -b PRP-123   # create and switch to PRP-123 in both repos
+./g checkout -b PRP-123   # create PRP-123 from latest staging in both repos
 ./g checkout staging      # switch both back to staging
 ./g status                # status of both
 ./g pull                  # pull both
